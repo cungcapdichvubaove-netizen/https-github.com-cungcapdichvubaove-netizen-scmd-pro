@@ -1,0 +1,47 @@
+# SCMD Pro - AI Orchestration Rules
+
+CRITICAL: AI MUST strictly comply with ALL the rules below when generating or refactoring code. Failure to comply will lead to broken architecture.
+
+## 1. Architectural Integrity (Clean Architecture)
+- **Domain First**: Business logic must reside in `src/server/domain/entities` or `src/server/core/use-cases`. Avoid logic in Controllers or Repositories.
+- **Dependency Flow**: Inner circles (Domain/Core) must not depend on outer circles (Infra/API).
+- **Native ESM**: All imports must include the `.js` extension (e.g., `import { x } from './y.js'`). NEVER use `.ts` or omit the extension.
+- **Consistent Databases**: Do not use dual DB sources for the same domain model. Eventual consistency is preferred via Outbox Pattern.
+
+## 2. Multi-tenancy & Isolation
+- **Tenant Context**: Every database operation MUST pass through the Prisma isolation layer.
+  - Standard operations: Use `db.withTenant(ctx.tenantId)` or `db.forTenant(ctx.tenantId)`.
+  - Global/System operations: Use `db.system()` explicitly for SuperAdmin or system-wide configs. NEVER use base `prisma` directly.
+- **Tenant ID**: The field `tenant_id` (PostgreSQL) or `tenantId` (Prisma/Application) is MANDATORY for `staff`, `checkpoints`, `patrol_logs`, `reports`, and `incidents`.
+- **RBAC**: Enforce permissions like `staff:read`, `staff:write`, `task:read`, `task:write`. `TENANT_ADMIN` cannot touch `SUPER_ADMIN` data.
+
+## 3. UI/UX: Thumb-first & Navy Theme
+- **Theme**: SCMD Pro Navy Professional.
+  - Primary: `#0D1324` (Deep Navy)
+  - Secondary/Accent: `#2563EB` (Primary Blue) or `#4285F4` (Blue 400)
+  - Layout: Dark-mode by default. Backgrounds MUST use `bg-slate-950` or `bg-[#0D1324]`.
+  - Cards: Use `bg-slate-900/50` or `bg-[#1A2133]` with `border-slate-800`.
+- **Thumb-first Layout**:
+  - Critical actions (Bottom sheets, Floating Action Buttons - FAB, Segmented Controls) must be within the thumb zone (bottom 1/3 of the screen).
+  - IMPORTANT: FABs (like QR Scan) MUST be lifted (e.g., `bottom-32` or `-mt-10`) to avoid overlapping with bottom navigation menus.
+  - Use `h-12`, `h-14`, or `h-16` for touch targets (min 48px).
+- **Responsiveness**: Mobile-first approach is NOT optional. Use Tailwind `sm:`, `md:`, `lg:`, `xl:` prefixes religiously. Ensure interactive tables have horizontal scroll or card-view fallback on small screens.
+
+## 4. Resilience & PWA Capabilities
+- **PWA**: Ứng dụng là Progressive Web App. AI must ensure metadata, icons, and service worker registrations are preserved or improved. Use `vite-plugin-pwa` for management.
+- **Circuit Breaker**: Use `CircuitBreaker` (opossum) for external calls (AI, SMS, Email). Define fallbacks. Catch errors and sanitize output (e.g., `AI_CIRCUIT_OPEN`) to avoid exposing internal stack traces.
+- **Tracing**: Ensure `traceId` is propagated in logs and database records for Audit logs.
+- **Validation**: Use **Zod** for any input/output validation. Zero Trust on data input.
+
+## 5. Deployment Protocol
+- **Port**: Must listen on `0.0.0.0:3000`.
+- **Scripts**: Use `npm run dev` for integrated startup.
+
+## 6. Model & Logic Lifecycle
+- **Incident Lifecycle**: MUST follow the 4-step state machine: `reported` -> `investigating` -> `resolved` -> `closed`. Never skip `investigating` if an assignee is present.
+- **Audits**: All audit records MUST include `location` (GPS) and a strict relation to a `Vendor` via `targetVendorId`.
+- **Performance Metrics**: Cumulative evaluations MUST use the weighted decay formula (12-month window) where weight `W = 12 - month_index` (current month index 0).
+
+## 7. Documentation Protocol
+- Every significant feature addition MUST be reflected in `DOCUMENTATION.md`, `CHANGELOG.md`, and `HELP_CENTER.md`.
+- Environment variables MUST be documented in `.env.example`.

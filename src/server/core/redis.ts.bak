@@ -1,0 +1,125 @@
+import { Redis, RedisOptions } from 'ioredis';
+import RedisMock from 'ioredis-mock';
+import { logger } from './logger/index.js';
+
+const rawUrl = process.env.REDIS_URL;
+
+// Parse REDIS_URL thành options object thay vì truyền string thô vào ioredis.
+// ioredis 5.x parse URL string không ổn định với một số format password/host
+// -> dẫn đến fallback sang Unix socket và lỗi ENOENT.
+function parseRedisUrl(url: string): RedisOptions {
+  try {
+    const parsed = new URL(url);
+    return {
+      host: parsed.hostname,
+      port: parsed.port ? parseInt(parsed.port, 10) : 6379,
+      password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
+      username: parsed.username ? decodeURIComponent(parsed.username) : undefined,
+      db: parsed.pathname ? parseInt(parsed.pathname.replace('/', ''), 10) || 0 : 0,
+    };
+  } catch (e) {
+    logger.error({ url, e }, 'Failed to parse REDIS_URL, using defaults');
+    return { host: 'localhost', port: 6379 };
+  }
+}
+
+const isLocal =
+  !rawUrl ||
+  rawUrl === 'undefined' ||
+  rawUrl === 'null' ||
+  rawUrl.includes('localhost') ||
+  rawUrl.includes('127.0.0.1');
+
+// Parse URL một lần duy nhất
+const redisBaseOptions: RedisOptions = isLocal ? {} : parseRedisUrl(rawUrl!);
+
+function buildClientOptions(index: number): RedisOptions {
+  return {
+    ...redisBaseOptions,
+    maxRetriesPerRequest: null,
+    retryStrategy: (times: number) => {
+      const delay = Math.min(Math.pow(2, times) * 50, 10000);
+      const jitter = Math.random() * 200;
+      const totalDelay = delay + jitter;
+      if (times > 3) {
+        logger.error(
+          { host: redisBaseOptions.host, port: redisBaseOptions.port, attempt: times, delay: totalDelay },
+          `Redis connection failing (Client ${index}).`
+        );
+      }
+      return totalDelay;
+    },
+    reconnectOnError: (err: any) => err.message.includes('READONLY'),
+  };
+}
+
+class RedisConnectionPool {
+  private pool: Redis[] = [];
+  private poolSize: number;
+  private currentIndex: number = 0;
+
+  constructor(size: number = 5) {
+    this.poolSize = size;
+    for (let i = 0; i < this.poolSize; i++) {
+      this.pool.push(this.createClient(i));
+    }
+  }
+
+  private createClient(index: number): Redis {
+    if (isLocal) {
+      if (index === 0) logger.info('Using in-memory redis fallback (no REDIS_URL)');
+      return new (RedisMock as any)() as unknown as Redis;
+    }
+
+    const client = new Redis(buildClientOptions(index));
+
+    client.on('error', (err: any) => {
+      if (err.code === 'ECONNREFUSED') {
+        logger.error(
+          { code: err.code, host: redisBaseOptions.host, port: redisBaseOptions.port },
+          `Redis connection refused (Client ${index}).`
+        );
+      } else {
+        logger.error({ err }, `Redis Client ${index} Error`);
+      }
+    });
+
+    client.on('connect', () => {
+      logger.info(`Redis client ${index} connected to ${redisBaseOptions.host}:${redisBaseOptions.port}`);
+    });
+
+    return client;
+  }
+
+  public getClient(): Redis {
+    const client = this.pool[this.currentIndex];
+    this.currentIndex = (this.currentIndex + 1) % this.poolSize;
+    return client;
+  }
+}
+
+const redisPool = new RedisConnectionPool(Number(process.env.REDIS_POOL_SIZE) || 5);
+
+export function createStandaloneRedisClient(): Redis {
+  if (isLocal) {
+    return new (RedisMock as any)() as unknown as Redis;
+  }
+  return new Redis({
+    ...redisBaseOptions,
+    maxRetriesPerRequest: null,
+    retryStrategy: (times) => Math.min(times * 50, 2000),
+  });
+}
+
+const redisClient = new Proxy({}, {
+  get: (target, prop) => {
+    const client = redisPool.getClient();
+    const value = (client as any)[prop];
+    if (typeof value === 'function') {
+      return value.bind(client);
+    }
+    return value;
+  }
+}) as Redis;
+
+export { redisClient, redisPool };

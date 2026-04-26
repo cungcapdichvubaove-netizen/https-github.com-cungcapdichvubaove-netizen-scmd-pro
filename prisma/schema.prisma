@@ -1,0 +1,395 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider        = "prisma-client-js"
+  // FIX: "driverAdapters" đã stable trong Prisma 6.x, không cần previewFeatures
+  // FIX: "tracing" cần @prisma/instrumentation, giữ lại nhưng bỏ driverAdapters khỏi preview
+  previewFeatures = ["tracing"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Task {
+  id          String    @id @default(uuid()) @map("id")
+  tenantId    String    @map("tenant_id")
+  title       String    @map("title")
+  description String?   @map("description")
+  status      String    @default("PENDING") @map("status") // PENDING, IN_PROGRESS, COMPLETED
+  priority    String    @default("MEDIUM") @map("priority") // LOW, MEDIUM, HIGH
+  dueDate     DateTime? @map("due_date")
+  assigneeId  String?   @map("assignee_id")
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, status])
+  @@index([assigneeId, status])
+  @@index([createdAt])
+  @@map("tasks")
+}
+
+model Checkpoint {
+  id        String   @id @default(uuid()) @map("id")
+  tenantId  String   @map("tenant_id")
+  name      String   @map("name")
+  status    String   @default("active") @map("status")
+  qrHash    String   @default("") @map("qr_hash")
+  checkItems Json?    @map("check_items")
+  // PostGIS geography column - defined as Unsupported in Prisma DSL for manual raw queries
+  location  Unsupported("geography(Point, 4326)")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  logs      PatrolLog[]
+
+  @@index([tenantId])
+  @@map("checkpoints")
+}
+
+model Staff {
+  id        String   @id @default(uuid()) @map("id")
+  tenantId  String   @map("tenant_id")
+  username  String   @unique @map("username")
+  password  String   @default("") @map("password")
+  fullName  String   @map("full_name")
+  phone     String?  @map("phone")
+  role      String   @default("guard") @map("role")
+  status    String   @default("active") @map("status")
+  tokenVersion Int     @default(1) @map("token_version")
+  qualifications String[] @default([]) @map("qualifications")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  logs      PatrolLog[]
+  attendanceRecords AttendanceRecord[]
+  performanceMetrics StaffPerformanceMetric[]
+  disciplinaryActions DisciplinaryAction[]
+  reportedIncidents Incident[] @relation("IncidentReporter")
+  assignedIncidents Incident[] @relation("IncidentAssignee")
+
+  @@index([tenantId, status])
+  @@index([role])
+  @@map("staff")
+}
+
+model StaffPerformanceMetric {
+  id              String   @id @default(uuid()) @map("id")
+  tenantId        String   @map("tenant_id")
+  staffId         String   @map("staff_id")
+  period          String   @map("period") // YYYY-MM
+  trustScore      Float    @map("trust_score")
+  attendanceRate  Float    @map("attendance_rate")
+  missedPoints    Int      @map("missed_points")
+  sosCount        Int      @map("sos_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  staff           Staff    @relation(fields: [staffId], references: [id])
+
+  @@unique([tenantId, staffId, period])
+  @@index([tenantId])
+  @@index([staffId, period])
+  @@map("staff_performance_metrics")
+}
+
+model DisciplinaryAction {
+  id              String   @id @default(uuid()) @map("id")
+  tenantId        String   @map("tenant_id")
+  staffId         String   @map("staff_id")
+  type            String   @map("type") // LATE, UNIFORM, ABANDON, etc.
+  description     String   @map("description")
+  severity        String   @default("LOW") @map("severity")
+  evidenceUris    String[] @default([]) @map("evidence_uris")
+  actionTaken     String?  @map("action_taken")
+  occurredAt      DateTime @default(now()) @map("occurred_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  staff           Staff    @relation(fields: [staffId], references: [id])
+
+  @@index([tenantId])
+  @@index([staffId])
+  @@map("disciplinary_actions")
+}
+
+model Audit {
+  id              String   @id @default(uuid()) @map("id")
+  tenantId        String   @map("tenant_id")
+  auditorId       String   @map("auditor_id") // staffId of the auditor
+  siteId          String   @map("site_id")
+  checklist       Json     @map("checklist") // [{ item: string, status: 'PASS' | 'FAIL', note: string }]
+  overallScore    Float    @map("overall_score")
+  evidenceUris    String[] @default([]) @map("evidence_uris")
+  auditorSignature String? @map("auditor_signature")
+  contractorRepresentative String? @map("contractor_representative")
+  locationLat     Float?   @map("location_lat")
+  locationLng     Float?   @map("location_lng")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId])
+  @@index([siteId])
+  @@map("audits")
+}
+
+model AttendanceRecord {
+  id          String   @id @default(uuid()) @map("id")
+  tenantId    String   @map("tenant_id")
+  staffId     String   @map("staff_id")
+  type        String   @map("type") // CHECK_IN, CHECK_OUT, LIVENESS
+  location    Json?    @map("location") // { lat, lon }
+  imageUri    String?  @map("image_uri")
+  isValid     Boolean  @default(true) @map("is_valid")
+  notes       String?  @map("notes")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  staff       Staff    @relation(fields: [staffId], references: [id])
+
+  @@index([tenantId])
+  @@index([staffId])
+  @@map("attendance_records")
+}
+
+model PatrolLog {
+  id           String     @id @default(uuid()) @map("id")
+  tenantId     String     @map("tenant_id")
+  staffId      String     @map("staff_id")
+  checkpointId String     @map("checkpoint_id")
+  metadata     Json?      @map("metadata")
+  checkpoint   Checkpoint @relation(fields: [checkpointId], references: [id])
+  staff        Staff      @relation(fields: [staffId], references: [id])
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt])
+  @@index([staffId, createdAt])
+  @@map("patrol_logs")
+}
+
+model Incident {
+  id          String   @id @default(uuid()) @map("id")
+  tenantId    String   @map("tenant_id")
+  staffId     String   @map("staff_id") // ID of the person who reported
+  type        String   @map("type")
+  severity    String   @default("LOW") @map("severity")
+  description String   @map("description")
+  imageUri    String?  @map("image_uri")
+  location    Json?    @map("location")
+  status      String   @default("reported") @map("status") // reported, investigating, resolved, closed
+  
+  assignedToId String? @map("assigned_to_id")
+  resolutionNotes String? @map("resolution_notes")
+  resolutionImages String[] @default([]) @map("resolution_images")
+  
+  reportedAt  DateTime @default(now()) @map("reported_at")
+  investigatingAt DateTime? @map("investigating_at")
+  resolvedAt  DateTime? @map("resolved_at")
+  closedAt    DateTime? @map("closed_at")
+  
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  reporter    Staff    @relation("IncidentReporter", fields: [staffId], references: [id])
+  assignee    Staff?   @relation("IncidentAssignee", fields: [assignedToId], references: [id])
+
+  @@index([tenantId])
+  @@index([staffId])
+  @@map("incidents")
+}
+
+
+model SystemConfig {
+  id        String   @id @default("global-config") @map("id")
+  key       String   @unique @map("key")
+  value     Json     @map("value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_configs")
+}
+
+model EventOutbox {
+  id          String   @id @default(uuid()) @map("id")
+  tenantId    String   @map("tenant_id")
+  eventType   String   @map("event_type")
+  payload     Json     @map("payload")
+  status      String   @default("PENDING") @map("status") // PENDING, PROCESSED, FAILED
+  attempts    Int      @default(0) @map("attempts")
+  lastError   String?  @map("last_error")
+  traceId     String?  @map("trace_id")
+  version     String   @default("1.0") @map("version")
+  createdAt   DateTime @default(now()) @map("created_at")
+  processedAt DateTime? @map("processed_at")
+
+  @@index([status])
+  @@index([tenantId])
+  @@map("event_outbox")
+}
+
+model News {
+  id              String   @id @default(uuid()) @map("id")
+  title           String   @map("title")
+  slug            String   @unique @map("slug")
+  content         String   @map("content")
+  excerpt         String?  @map("excerpt")
+  thumbnail       String?  @map("thumbnail")
+  category        String   @default("News") @map("category")
+  author          String   @default("SCMD Pro") @map("author")
+  tags            String[] @default([]) @map("tags")
+  status          String   @default("published") @map("status")
+  publishedAt     DateTime @default(now()) @map("published_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  seoTitle        String?  @map("seo_title")
+  seoDescription  String?  @map("seo_description")
+
+  @@map("news")
+}
+
+model Feedback {
+  id          String   @id @default(uuid()) @map("id")
+  tenantId    String   @map("tenant_id")
+  userId      String   @map("user_id")
+  title       String   @map("title")
+  description String   @map("description")
+  severity    String   @default("LOW") @map("severity")
+  type        String   @default("BUG") @map("type")
+  status      String   @default("OPEN") @map("status")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId])
+  @@map("feedback")
+}
+
+enum SubscriptionPlan {
+  FREE
+  PRO
+}
+
+model Tenant {
+  id           String   @id @default(uuid()) @map("id")
+  name         String   @map("name")
+  subdomain    String   @unique @map("subdomain")
+  plan         String   @default("TRIAL") @map("plan")
+  subscriptionPlan SubscriptionPlan @default(FREE) @map("subscription_plan")
+  contactEmail String?  @map("contact_email")
+  contactPhone String?  @map("contact_phone")
+  ownerName    String?  @map("owner_name")
+  maxEmployees Int      @default(5) @map("max_employees")
+  status       String   @default("active") @map("status")
+  featuresEnabled Json?  @map("features_enabled")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("tenants")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @map("id")
+  tenantId  String   @map("tenant_id")
+  userId    String   @map("user_id")
+  action    String   @map("action")
+  resource  String   @map("resource")
+  payload   Json?    @map("payload")
+  diff      Json?    @map("diff")
+  ip        String?  @map("ip")
+  userAgent String?  @map("user_agent")
+  status    String   @map("status")
+  traceId   String?  @map("trace_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  timestamp BigInt   @map("timestamp")
+
+  @@index([tenantId])
+  @@index([userId])
+  @@map("audit_logs")
+}
+
+model Idempotency {
+  key       String   @id @map("idemp_key")
+  result    Json     @map("result")
+  createdAt DateTime @default(now()) @map("created_at")
+  expiresAt DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @map("id")
+  tenantId  String   @map("tenant_id")
+  userId    String?  @map("user_id") // Nếu NULL là thông báo cho toàn bộ Admin của Tenant
+  title     String   @map("title")
+  message   String   @map("message")
+  type      String   @map("type") // INFO, WARNING, CRITICAL, SOS, AI_ANOMALY
+  status    String   @default("UNREAD") @map("status") // UNREAD, READ, ARCHIVED
+  metadata  Json?    @map("metadata")
+  createdAt DateTime @default(now()) @map("created_at")
+  readAt    DateTime? @map("read_at")
+
+  @@index([tenantId, userId])
+  @@index([status])
+  @@map("notifications")
+}
+
+model Vendor {
+  id              String   @id @default(uuid()) @map("id")
+  tenantId        String   @map("tenant_id")
+  name            String   @map("name")
+  address         String?  @map("address")
+  managerName     String?  @map("manager_name")
+  contactPerson   String   @map("contact_person")
+  email           String   @map("email")
+  phone           String   @map("phone")
+  score           Float    @default(100.0) @map("score")
+  status          String   @default("active") @map("status")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  contracts       Contract[]
+
+  @@index([tenantId])
+  @@map("vendors")
+}
+
+model Contract {
+  id                    String   @id @default(uuid()) @map("id")
+  tenantId              String   @map("tenant_id")
+  vendorId              String   @map("vendor_id")
+  siteName              String   @map("site_name")
+  startDate             DateTime @map("start_date")
+  endDate               DateTime @map("end_date")
+  value                 Decimal  @map("value")
+  currency              String   @default("VND") @map("currency")
+  guardCountPerShift    Int      @map("guard_count_per_shift")
+  status                String   @default("active") @map("status")
+  slaConfig             Json     @map("sla_config")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  vendor                Vendor   @relation(fields: [vendorId], references: [id])
+  complianceScores     ComplianceScore[]
+
+  @@index([tenantId])
+  @@index([vendorId])
+  @@map("contracts")
+}
+
+model ComplianceScore {
+  id              String   @id @default(uuid()) @map("id")
+  tenantId        String   @map("tenant_id")
+  contractId      String   @map("contract_id")
+  vendorId        String   @map("vendor_id")
+  month           String   @map("month")
+  patrolRate      Float    @map("patrol_rate")
+  incidentRate    Float    @map("incident_rate")
+  disciplineRate  Float    @map("discipline_rate")
+  totalScore      Float    @map("total_score")
+  violationsCount Int      @map("violations_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  contract        Contract @relation(fields: [contractId], references: [id])
+
+  @@index([tenantId])
+  @@index([contractId])
+  @@map("compliance_scores")
+}

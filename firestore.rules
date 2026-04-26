@@ -1,0 +1,158 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /test/{docId} {
+      allow read, get: if true;
+    }
+
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- HELPER PRIMITIVES ---
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function getStaff(uid) {
+      return get(/databases/$(database)/documents/staff/$(uid)).data;
+    }
+
+    function isTenantMember(tenantId) {
+      return isSignedIn() && getStaff(request.auth.uid).tenantId == tenantId;
+    }
+
+    function isTenantAdmin(tenantId) {
+      return isTenantMember(tenantId) && (getStaff(request.auth.uid).role == 'admin' || getStaff(request.auth.uid).role == 'manager');
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/superadmins/$(request.auth.uid));
+    }
+
+    // --- ENTITY VALIDATORS ---
+
+    function isValidTenant(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.subdomain is string && data.subdomain.size() > 0 && data.subdomain.size() <= 50 &&
+             data.plan in ['free', 'pro', 'enterprise'];
+    }
+
+    function isValidCheckpoint(data) {
+      return data.tenantId is string && isValidId(data.tenantId) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.latitude is number && data.longitude is number;
+    }
+
+    function isValidStaff(data) {
+      return data.tenantId is string && isValidId(data.tenantId) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.role is string;
+    }
+
+    function isValidLog(data) {
+      return data.tenantId is string && isValidId(data.tenantId) &&
+             data.staffId == request.auth.uid &&
+             data.checkpointId is string && isValidId(data.checkpointId) &&
+             data.status is string;
+    }
+
+    function isValidIncident(data) {
+      return data.tenantId is string && isValidId(data.tenantId) &&
+             data.severity in ['low', 'medium', 'high'] &&
+             data.description is string && data.description.size() <= 5000;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isStaffMember(uid, tenantId) {
+      return isOwner(uid) && getStaff(uid).tenantId == tenantId;
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /tenants/{tenantId} {
+      allow read: if isTenantMember(tenantId) || isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidTenant(incoming());
+      allow update: if isSuperAdmin() && isValidTenant(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'plan', 'features_enabled', 'is_active', 'expiry_date'])
+      );
+    }
+
+    match /staff/{staffId} {
+      allow get: if isOwner(staffId) || isTenantAdmin(existing().tenantId) || isSuperAdmin();
+      allow list: if isTenantAdmin(resource.data.tenantId) || isSuperAdmin(); // Guards cannot list all staff
+      allow create: if isSuperAdmin() && isValidStaff(incoming());
+      allow update: if (isTenantAdmin(existing().tenantId) || isSuperAdmin()) && isValidStaff(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'phone', 'status'])
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /checkpoints/{checkpointId} {
+      allow read: if isTenantMember(existing().tenantId) || isSuperAdmin();
+      allow create: if (isTenantAdmin(incoming().tenantId) || isSuperAdmin()) && isValidCheckpoint(incoming());
+      allow update: if (isTenantAdmin(existing().tenantId) || isSuperAdmin()) && isValidCheckpoint(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'latitude', 'longitude', 'check_items', 'status', 'benchmark_travel_time', 'benchmark_work_duration'])
+      );
+    }
+
+    match /patrol_logs/{logId} {
+      allow get: if isOwner(existing().staffId) || isTenantAdmin(existing().tenantId) || isSuperAdmin();
+      allow list: if (isSignedIn() && resource.data.staffId == request.auth.uid) || isTenantAdmin(resource.data.tenantId) || isSuperAdmin();
+      allow create: if isTenantMember(incoming().tenantId) && isValidLog(incoming()) && incoming().staffId == request.auth.uid;
+      // Logs are immutable
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /incidents/{incidentId} {
+      allow read: if isTenantMember(existing().tenantId) || isSuperAdmin();
+      allow create: if isTenantMember(incoming().tenantId) && isValidIncident(incoming());
+      allow update: if (isTenantAdmin(existing().tenantId) || isSuperAdmin()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'severity'])
+      );
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isOwner(existing().guardId) || isTenantAdmin(existing().tenantId) || isSuperAdmin();
+      allow list: if (isSignedIn() && resource.data.guardId == request.auth.uid) || isTenantAdmin(resource.data.tenantId) || isSuperAdmin();
+      allow create: if isTenantMember(incoming().tenantId) && (incoming().guardId == request.auth.uid);
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /vendors/{vendorId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    match /news/{newsId} {
+      allow read: if true; // Public news
+      allow write: if isSuperAdmin();
+    }
+
+    match /superadmins/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if false; // Only manageable via console or service account
+    }
+  }
+}

@@ -1,0 +1,79 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+@import "daisyui/daisyui.css";
+@plugin "@tailwindcss/typography";
+
+@theme {
+  /* SCMD PRO Brand Identity System v2.4 */
+  --color-scmd-primary: #2563EB;
+  --color-scmd-accent: #4285F4;
+  --color-scmd-navy: #0D1324;
+  --color-scmd-slate: #1A2133;
+  --color-scmd-gray-600: #4E5566;
+  --color-scmd-gray-50: #F8F9FB;
+  --color-scmd-success: #10B981;
+  --color-scmd-warning: #F59E0B;
+  --color-scmd-error: #EF4444;
+  --color-scmd-silver: #C8CDD8;
+
+  /* Typography */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  
+  /* Radii */
+  --radius-scmd-sm: 6px;
+  --radius-scmd-md: 10px;
+  --radius-scmd-lg: 16px;
+  --radius-scmd-xl: 24px;
+  
+  /* Effects */
+  --shadow-scmd-deep: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 10px 10px -5px rgba(0, 0, 0, 0.3);
+  --shadow-scmd-lg: 0 10px 30px rgba(0,0,0,0.12), 0 4px 8px rgba(0,0,0,0.08);
+}
+
+@layer components {
+  .scmd-glass {
+    @apply backdrop-blur-xl bg-[#1A2133]/60 border border-white/5 shadow-scmd-deep;
+  }
+
+  .scmd-glow {
+    @apply shadow-[0_0_20px_rgba(37,99,235,0.2)] transition-shadow duration-300;
+  }
+}
+
+@layer base {
+  :root {
+    --scmd-primary: #2563EB;
+    --scmd-accent: #4285F4;
+    --scmd-navy: #0D1324;
+    --scmd-slate: #1A2133;
+    --scmd-success: #10B981;
+    --scmd-warning: #F59E0B;
+    --scmd-error: #EF4444;
+  }
+
+  body {
+    @apply bg-[#0D1324] text-slate-100 antialiased;
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-black tracking-tight uppercase ;
+  }
+
+  p, span, div {
+    @apply leading-relaxed;
+  }
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.card-active {
+  @apply active:scale-[0.98] transition-transform duration-100;
+}

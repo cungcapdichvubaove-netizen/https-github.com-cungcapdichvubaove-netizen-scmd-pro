@@ -1,0 +1,139 @@
+import { Queue, Worker, Job, QueueOptions, DefaultJobOptions } from 'bullmq';
+import { redis, isRedisMock } from '../../infra/redis/client.js';
+import { logger } from '../logger/index.js';
+import crypto from 'crypto';
+
+// ENTERPRISE GUARANTEES: Standardized Retry Policy
+const DEFAULT_JOB_OPTIONS: DefaultJobOptions = {
+  attempts: 5,
+  backoff: {
+    type: 'exponential',
+    delay: 5000, // Start with 5s
+  },
+  removeOnComplete: {
+    age: 3600 * 24, // Keep for 24h
+    count: 1000,
+  },
+  removeOnFail: {
+    age: 3600 * 24 * 7, // Keep failed jobs for 7 days
+  },
+};
+
+// 1. Idempotency Key Generator
+export const generateIdempotencyKey = (payload: any, salt: string = ''): string => {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(payload) + salt)
+    .digest('hex');
+};
+
+// 2. Dead Letter Queue (DLQ) support
+// In BullMQ, jobs that fail all retries stay in 'failed' status.
+// We can move them to a separate 'dlq' queue if needed.
+export const dlqQueue = isRedisMock
+  ? (null as any)
+  : new Queue('DLQ', { connection: redis });
+
+class MockQueue {
+  private jobs: Map<string, any> = new Map();
+  constructor(public name: string) {}
+  async add(name: string, data: any, opts?: any) {
+    const id = opts?.jobId || Math.random().toString(36).substr(2, 9);
+    const job = { id, name, data, getState: async () => 'completed', returnvalue: {} };
+    this.jobs.set(id, job);
+    logger.info({ name: this.name, jobName: name, jobId: id }, 'MockQueue: Job added');
+    return job;
+  }
+  async getJob(id: string) { return this.jobs.get(id); }
+}
+
+class MockWorker {
+  constructor(public name: string, public processor: any) {}
+  on() { return this; }
+  async run() { logger.info({ name: this.name }, 'MockWorker started'); }
+  async close() {}
+}
+
+export const automationQueue = isRedisMock 
+  ? new MockQueue('automation') as unknown as Queue 
+  : new Queue('automation', { 
+      connection: redis,
+      defaultJobOptions: DEFAULT_JOB_OPTIONS
+    });
+
+export const createWorker = (name: string, processor: (job: Job) => Promise<any>) => {
+  if (isRedisMock) {
+    return new MockWorker(name, processor) as unknown as Worker;
+  }
+
+  const worker = new Worker(name, processor, { 
+    connection: redis,
+    autorun: false,
+    // Concurrency tuning
+    concurrency: 5
+  });
+
+  worker.on('completed', (job) => {
+    logger.info({ jobId: job.id, name: job.name }, 'Worker Job Completed');
+  });
+
+  worker.on('failed', async (job, err) => {
+    logger.error({ 
+      jobId: job?.id, 
+      name: job?.name, 
+      attemptsMade: job?.attemptsMade,
+      err: err.message 
+    }, 'Worker Job Failed');
+
+    // Move to DLQ after all attempts are exhausted
+    if (job && job.attemptsMade >= (job.opts.attempts || 1)) {
+      logger.warn({ jobId: job.id }, 'Job exhausted all retries. Moving to DLQ.');
+      if (dlqQueue) {
+        await dlqQueue.add(`DLQ_${job.name}`, {
+          originalJobId: job.id,
+          data: job.data,
+          error: err.message,
+          failedAt: new Date().toISOString()
+        }, { jobId: `DLQ_${job.id}` });
+      }
+    }
+  });
+
+  return worker;
+};
+
+// 3. QueueService: Higher-level abstraction for Enterprise Guarantees
+export class QueueService {
+  /**
+   * Adds a job with an idempotency key to prevent duplicates.
+   */
+  static async addJob(name: string, payload: any, salt: string = '') {
+    const jobId = generateIdempotencyKey(payload, salt);
+    
+    // BullMQ natively supports idempotency via jobId.
+    // If a job with this ID already exists, it won't be duplicated.
+    const job = await automationQueue.add(name, payload, { jobId });
+    
+    logger.info({ jobId: job.id, name, isDuplicate: job.id !== jobId }, 'Job dispatched (Enterprise Logic)');
+    return job;
+  }
+
+  /**
+   * Retrieves a job by ID from the appropriate queue.
+   */
+  static async getJobStatus(id: string) {
+    let job = await automationQueue.getJob(id);
+    if (!job && dlqQueue) {
+      job = await dlqQueue.getJob(`DLQ_${id}`);
+    }
+    return job;
+  }
+
+  /**
+   * Lists failed jobs in the DLQ.
+   */
+  static async getDLQJobs(limit: number = 10) {
+    if (!dlqQueue || isRedisMock) return [];
+    return await dlqQueue.getJobs(['waiting', 'active', 'completed'], 0, limit - 1, true);
+  }
+}

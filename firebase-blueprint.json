@@ -1,0 +1,191 @@
+{
+  "entities": {
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Thông tin đơn vị khách hàng (Multi-tenancy)",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "subdomain": { "type": "string" },
+        "plan": { "type": "string", "enum": ["free", "pro", "enterprise"] },
+        "features_enabled": {
+          "type": "object",
+          "properties": {
+            "patrol": { "type": "boolean" },
+            "attendance": { "type": "boolean" },
+            "ai_analytics": { "type": "boolean" }
+          }
+        },
+        "is_active": { "type": "boolean" },
+        "expiry_date": { "type": "string", "format": "date-time" },
+        "admin_password": { "type": "string" },
+        "token_version": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "subdomain", "plan"]
+    },
+    "Checkpoint": {
+      "title": "Checkpoint",
+      "description": "Điểm tuần tra an ninh",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "name": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "qr_hash": { "type": "string" },
+        "check_items": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending", "completed", "missed"] },
+        "benchmark_travel_time": { "type": "number" },
+        "benchmark_work_duration": { "type": "number" },
+        "is_learning_mode": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "qr_hash"]
+    },
+    "Staff": {
+      "title": "Staff",
+      "description": "Nhân sự an ninh",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "username": { "type": "string" },
+        "password": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "staffId", "name", "role", "username"]
+    },
+    "PatrolLog": {
+      "title": "PatrolLog",
+      "description": "Lịch sử tuần tra",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "checkpointId": { "type": "string" },
+        "status": { "type": "string" },
+        "notes": { "type": "string" },
+        "location": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "staffId", "checkpointId", "status"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Sự cố an ninh",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "checkpointId": { "type": "string" },
+        "type": { "type": "string" },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "location": { "type": "object" },
+        "description": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "severity", "description", "createdAt"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Dữ liệu chấm công nhân viên",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "guardId": { "type": "string" },
+        "type": { "type": "string", "enum": ["check-in", "check-out"] },
+        "location": {
+          "type": "object",
+          "properties": {
+            "lat": { "type": "number" },
+            "lon": { "type": "number" }
+          }
+        },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["valid", "invalid"] }
+      },
+      "required": ["tenantId", "guardId", "type", "timestamp", "status"]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Đơn vị cung cấp dịch vụ bảo vệ",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "contact_person": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "manager_name": { "type": "string" },
+        "score": { "type": "number" },
+        "total_contracts": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "status"]
+    },
+    "News": {
+      "title": "News",
+      "description": "Tin tức và bài viết chuyên môn",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "slug": { "type": "string" },
+        "content": { "type": "string" },
+        "excerpt": { "type": "string" },
+        "author": { "type": "string" },
+        "category": { "type": "string" },
+        "thumbnail": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "seo_title": { "type": "string" },
+        "seo_description": { "type": "string" },
+        "tags": { "type": "array" },
+        "published_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "slug", "content", "status"]
+    }
+  },
+  "firestore": {
+    "/tenants/{tenantId}": {
+      "schema": "Tenant",
+      "description": "Cấu hình khách hàng"
+    },
+    "/checkpoints/{checkpointId}": {
+      "schema": "Checkpoint",
+      "description": "Danh sách các điểm kiểm tra"
+    },
+    "/staff/{staffId}": {
+      "schema": "Staff",
+      "description": "Hồ sơ nhân sự an ninh"
+    },
+    "/patrol_logs/{logId}": {
+      "schema": "PatrolLog",
+      "description": "Nhật ký tuần tra chi tiết"
+    },
+    "/incidents/{incidentId}": {
+      "schema": "Incident",
+      "description": "Hồ sơ sự cố an ninh"
+    },
+    "/attendance/{attendanceId}": {
+      "schema": "Attendance",
+      "description": "Dữ liệu chấm công"
+    },
+    "/vendors/{vendorId}": {
+      "schema": "Vendor",
+      "description": "Danh sách nhà thầu an ninh"
+    },
+    "/news/{newsId}": {
+      "schema": "News",
+      "description": "Tin tức hệ thống"
+    },
+    "/test/connection": {
+      "schema": { "type": "object", "properties": { "status": { "type": "string" } } },
+      "description": "Document for connection testing"
+    }
+  }
+}

@@ -1,0 +1,101 @@
+# ============================================================
+# SCMD Pro — Backend Dockerfile (API + Worker)
+#
+# FIX 1: Build TypeScript → JS (esbuild) thay vì chạy tsx trong production.
+# FIX 2: ioredis-mock CHỈ tồn tại trong devDependencies → không có trong
+#         production image → không còn ERR_MODULE_NOT_FOUND.
+# FIX 3: Chromium cache được copy đúng thứ tự stage.
+# ============================================================
+
+# ── STAGE 1: Download Puppeteer bundled Chromium ─────────────────────────────
+FROM node:22-alpine AS puppeteer-browser
+WORKDIR /app
+
+# Cache dir phải set TRƯỚC npm install để post-install script download đúng nơi
+ENV PUPPETEER_CACHE_DIR=/app/.cache/puppeteer
+
+RUN apk add --no-cache curl ca-certificates
+
+COPY package*.json ./
+
+# Chỉ cài puppeteer để download Chromium, bỏ qua các deps khác
+RUN npm install puppeteer --legacy-peer-deps
+
+# Xác nhận browser đã có
+RUN ls /app/.cache/puppeteer/
+
+# ── STAGE 2: Build TypeScript → JavaScript ───────────────────────────────────
+FROM node:22-alpine AS builder
+WORKDIR /app
+
+RUN apk add --no-cache openssl libc6-compat python3 make g++
+
+COPY package*.json ./
+COPY prisma ./prisma/
+
+# Skip Chromium download trong stage build (browser được lấy từ stage 1)
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+
+# npm ci cài TẤT CẢ deps kể cả devDependencies (cần tsx, esbuild, typescript)
+RUN npm ci --legacy-peer-deps
+
+# Generate Prisma client
+RUN node_modules/.bin/prisma generate
+
+# Copy source và compile
+COPY src ./src
+
+# esbuild bundle: --packages=external giữ node_modules bên ngoài bundle
+# Kết quả: dist/index.js (ESM, target Node 22)
+RUN node_modules/.bin/esbuild \
+      src/server/index.ts \
+      --bundle \
+      --platform=node \
+      --format=esm \
+      --outfile=dist/index.js \
+      --target=node22 \
+      --packages=external
+
+# ── STAGE 3: Production Runtime ──────────────────────────────────────────────
+FROM node:22-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV TZ=Asia/Ho_Chi_Minh
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_CACHE_DIR=/app/.cache/puppeteer
+
+# Libs tối thiểu cho Chromium headless-shell
+RUN apk add --no-cache \
+    openssl \
+    libc6-compat \
+    nss \
+    freetype \
+    harfbuzz \
+    ttf-freefont
+
+# Chromium từ stage 1
+COPY --from=puppeteer-browser --chown=node:node /app/.cache /app/.cache
+
+# Chỉ cài production deps (bỏ devDependencies → tsx, esbuild, ioredis-mock bị loại)
+COPY --from=builder --chown=node:node /app/package*.json ./
+RUN npm ci --omit=dev --legacy-peer-deps
+
+# Prisma client (đã generate sẵn)
+COPY --from=builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder --chown=node:node /app/prisma ./prisma
+
+# Bundle đã compile (không cần source .ts)
+COPY --from=builder --chown=node:node /app/dist ./dist
+
+# Environment file cho Docker
+COPY --chown=node:node .env.docker .env.docker
+
+RUN chmod -R 755 /app
+
+USER node
+
+EXPOSE 3000
+
+# Chạy file JS đã compile — KHÔNG dùng tsx/esm nữa
+CMD ["node", "--env-file=.env.docker", "dist/index.js"]
